@@ -767,3 +767,52 @@ Senior Product Engineer and SaaS founder building products across product design
   *From raw data to useful answers.*
 
 </div>
+---
+
+## Production deployment checklist
+
+The repository includes a CI workflow that runs linting, Prisma client generation, TypeScript checks, and a Next.js production build on Node.js 22.
+
+### Required deployment configuration
+
+Copy `.env.example` into your deployment provider's environment settings and supply real values for the services enabled in your deployment. Never commit `.env.local` or production credentials.
+
+At minimum, configure:
+
+- `DATABASE_URL`: Neon/PostgreSQL connection string.
+- `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`: Better Auth secrets and canonical application URL.
+- `OAUTH_PROXY_SECRET`: OAuth proxy secret when the proxy plugin is enabled.
+- `OPENROUTER_API_KEY`: server-side AI provider credential.
+- `NEXT_PUBLIC_SANITY_PROJECT_ID` and `NEXT_PUBLIC_SANITY_DATASET`: required by the Sanity environment module.
+- `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`: private dataset object storage.
+- `PADDLE_WEBHOOK_SECRET` and the configured Paddle price IDs: billing and verified webhooks.
+
+Configure OAuth provider credentials, PostHog, Resend, Inngest, and other optional integrations only when those features are enabled. Use separate sandbox and production credentials.
+
+### Build and verify locally
+
+```bash
+npm ci
+npm run check
+```
+
+The `check` command runs ESLint, Prisma generation plus TypeScript validation, and a production Next.js build. Production builds no longer ignore TypeScript errors.
+
+### Operational endpoints
+
+- `GET /api/health`: database readiness check. Returns HTTP 200 when PostgreSQL responds and HTTP 503 when it does not.
+- Application API responses are configured as `no-store`; user datasets, AI outputs, and billing responses must not be shared by intermediary caches.
+
+### Before enabling real customers
+
+- Apply reviewed Prisma migrations to the production database; do not run schema pushes as an automatic deployment shortcut.
+- Configure Better Auth trusted origins and OAuth callback URLs for the actual production domain. Review preview-domain trust before enabling public previews.
+- Verify Paddle sandbox checkout, subscription lifecycle events, duplicate delivery, and cancellation before switching to live credentials.
+- Test R2 upload, read, delete, object ownership, and cleanup behavior using real credentials.
+- Confirm that every dataset-scoped API checks both the authenticated user and the dataset owner.
+- Add distributed rate limits and usage accounting to AI generation, chat, analytics ingestion, and upload routes before exposing them to untrusted high-volume traffic.
+- Use direct-to-object-storage uploads for large files. Vercel Function request-body limits can be lower than the product's 70 MB / 200 MB plan limits; the current multipart API should not be assumed to support those maximums in production.
+- Run dependency and secret scanning, test backup restoration, and configure error monitoring and alerting.
+
+CI validates the code and build with placeholder credentials; it does not prove that external integrations, billing, uploads, or production data migrations work. Complete the live integration checks above before launch.
+

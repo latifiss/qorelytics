@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qorelytics-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Lint, typecheck and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/qorelytics?sslmode=disable
+      BETTER_AUTH_SECRET: ci-only-secret-not-for-production-012345678901234567890
+      BETTER_AUTH_URL: http://localhost:3000
+      OAUTH_PROXY_SECRET: ci-only-oauth-secret-not-for-production
+      GOOGLE_CLIENT_ID: ci-google-client-id
+      GOOGLE_CLIENT_SECRET: ci-google-client-secret
+      FACEBOOK_CLIENT_ID: ci-facebook-client-id
+      FACEBOOK_CLIENT_SECRET: ci-facebook-client-secret
+      R2_ENDPOINT: https://example.r2.cloudflarestorage.com
+      R2_ACCESS_KEY: ci-access-key
+      R2_SECRET_KEY: ci-secret-key
+      R2_BUCKET: ci-bucket
+      OPENROUTER_API_KEY: ci-placeholder
+      OPENAI_API_KEY: ci-placeholder
+      PADDLE_WEBHOOK_SECRET: ci-placeholder
+      PADDLE_ENVIRONMENT: sandbox
+      NEXT_PUBLIC_SANITY_PROJECT_ID: ci-project
+      NEXT_PUBLIC_SANITY_DATASET: production
+      NEXT_PUBLIC_SANITY_API_VERSION: "2026-01-01"
+      NEXT_PUBLIC_PADDLE_CLIENT_TOKEN: ci-placeholder
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
