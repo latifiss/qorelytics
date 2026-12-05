@@ -121,7 +121,7 @@ export async function POST(request: Request) {
         await tx.user.update({
           where: { id: userId },
           data: {
-            tier: eventType === 'subscription.canceled' ? 'free' : getTierFromPriceId(priceId),
+            tier: ['active', 'trialing'].includes(subscription.status) ? getTierFromPriceId(priceId) : 'free',
             paddleCustomerId: typeof subscription.customer_id === 'string' ? subscription.customer_id : null,
             paddleSubscriptionId: subscription.id,
             paddleSubscriptionStatus: typeof subscription.status === 'string' ? subscription.status : null,
