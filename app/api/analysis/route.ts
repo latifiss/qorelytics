@@ -1,147 +1,74 @@
+import { headers } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 
-import {
-  runAnalysis,
-  type AnalysisMessage,
-} from '@/src/lib/ai/analyzer';
-
+import { auth } from '@/src/lib/auth/auth';
+import { runAnalysis } from '@/src/lib/ai/analyzer';
+import type { AnalysisMessage } from '@/src/lib/ai/analyzer';
 import type { DatasetProfile } from '@/src/types/dataset';
 
-/* -------------------------------------------------------------------------- */
-/*                              REQUEST TYPES                                 */
-/* -------------------------------------------------------------------------- */
+export const runtime = 'nodejs';
+export const maxDuration = 60;
 
-interface AnalysisRequestBody {
-  dataset: DatasetProfile;
+const MAX_REQUEST_BYTES = 1_000_000;
+const requestSchema = z.object({
+  dataset: z.record(z.string(), z.unknown()),
+  messages: z.array(z.object({
+    role: z.enum(['user', 'assistant']),
+    content: z.string().min(1).max(12_000),
+  })).max(40).optional().default([]),
+  userQuestion: z.string().trim().max(4_000).optional(),
+}).strict();
 
-  messages?: AnalysisMessage[];
+export async function POST(request: NextRequest) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
 
-  userQuestion?: string;
-}
+  const contentLength = Number(request.headers.get('content-length') || 0);
+  if (contentLength > MAX_REQUEST_BYTES) {
+    return NextResponse.json({ success: false, error: 'Request payload is too large.' }, { status: 413 });
+  }
 
-/* -------------------------------------------------------------------------- */
-/*                              POST /api/analysis                            */
-/* -------------------------------------------------------------------------- */
-
-export async function POST(
-  request: NextRequest,
-) {
   try {
-    /* ---------------------------------------------------------------------- */
-    /* PARSE REQUEST                                                          */
-    /* ---------------------------------------------------------------------- */
-
-    const body =
-      (await request.json()) as AnalysisRequestBody;
-
-    /* ---------------------------------------------------------------------- */
-    /* VALIDATE DATASET                                                       */
-    /* ---------------------------------------------------------------------- */
-
-    if (
-      !body ||
-      !body.dataset
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            'Dataset is required.',
-        },
-        {
-          status: 400,
-        },
-      );
+    const rawBody = await request.text();
+    if (Buffer.byteLength(rawBody, 'utf8') > MAX_REQUEST_BYTES) {
+      return NextResponse.json({ success: false, error: 'Request payload is too large.' }, { status: 413 });
     }
 
-    /* ---------------------------------------------------------------------- */
-    /* VALIDATE CONVERSATION                                                  */
-    /* ---------------------------------------------------------------------- */
+    let json: unknown;
+    try {
+      json = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
 
-    const messages =
-      Array.isArray(
-        body.messages,
-      )
-        ? body.messages
-        : [];
-
-    /* ---------------------------------------------------------------------- */
-    /* VALIDATE MESSAGE ROLES                                                 */
-    /* ---------------------------------------------------------------------- */
-
-    const validMessages =
-      messages.filter(
-        (message) =>
-          message &&
-          (message.role ===
-            'user' ||
-            message.role ===
-              'assistant') &&
-          typeof message.content ===
-            'string',
-      );
-
-    /* ---------------------------------------------------------------------- */
-    /* USER QUESTION                                                          */
-    /* ---------------------------------------------------------------------- */
-
-    const userQuestion =
-      typeof body.userQuestion ===
-      'string'
-        ? body.userQuestion.trim()
-        : undefined;
-
-    /* ---------------------------------------------------------------------- */
-    /* RUN ANALYSIS                                                           */
-    /* ---------------------------------------------------------------------- */
-
-    const result =
-      await runAnalysis({
-        dataset:
-          body.dataset,
-
-        messages:
-          validMessages,
-
-        userQuestion,
-      });
-
-    /* ---------------------------------------------------------------------- */
-    /* RETURN STRUCTURED RESULT                                               */
-    /* ---------------------------------------------------------------------- */
-
-    return NextResponse.json(
-      {
-        success: true,
-
-        data: result,
-      },
-      {
-        status: 200,
-      },
-    );
-  } catch (error) {
-    /* ---------------------------------------------------------------------- */
-    /* SERVER ERROR                                                            */
-    /* ---------------------------------------------------------------------- */
-
-    console.error(
-      '[POST /api/analysis]',
-      error,
-    );
-
-    return NextResponse.json(
-      {
+    const parsed = requestSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({
         success: false,
+        error: 'Invalid analysis request.',
+        issues: parsed.error.issues.map(({ path, message }) => ({ path, message })),
+      }, { status: 400 });
+    }
 
-        error:
-          error instanceof Error
-            ? error.message
-            : 'An unexpected error occurred while analyzing the dataset.',
-      },
-      {
-        status: 500,
-      },
-    );
+    const messages = parsed.data.messages as AnalysisMessage[];
+    const result = await runAnalysis({
+      dataset: parsed.data.dataset as DatasetProfile,
+      messages,
+      userQuestion: parsed.data.userQuestion,
+    });
+
+    return NextResponse.json({ success: true, data: result }, {
+      status: 200,
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  } catch (error) {
+    console.error('[POST /api/analysis]', error);
+    return NextResponse.json({
+      success: false,
+      error: 'Analysis could not be completed. Please try again.',
+    }, { status: 500 });
   }
 }
