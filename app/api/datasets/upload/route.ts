@@ -22,7 +22,15 @@ import { profileDataset } from "@/src/lib/data/profiler";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  let uploadedStorageKey: string | null = null;
+
   try {
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    // Reject obviously oversized requests before parsing multipart form data.
+    if (declaredLength > 210 * 1024 * 1024) {
+      return NextResponse.json({ error: "Upload request is too large." }, { status: 413 });
+    }
+
     const session = await auth.api.getSession({
       headers: await headers(),
     });
@@ -109,12 +117,6 @@ export async function POST(request: Request) {
 
     const storageKey = createStorageKey(user.id, fileValue.name);
 
-    await uploadToR2(
-      storageKey,
-      buffer,
-      fileValue.type || "application/octet-stream",
-    );
-
     const parseFile = new File([buffer], fileValue.name, {
       type: fileValue.type,
     });
@@ -122,20 +124,17 @@ export async function POST(request: Request) {
     const parsedDataset = await parseDataset(parseFile, extension);
 
     if (parsedDataset.rows.length === 0) {
-      return NextResponse.json(
-        { error: "The uploaded dataset contains no rows." },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: "The uploaded dataset contains no rows." }, { status: 400 });
     }
 
     if (parsedDataset.columns.length === 0) {
-      return NextResponse.json(
-        { error: "The uploaded dataset contains no columns." },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: "The uploaded dataset contains no columns." }, { status: 400 });
     }
 
     const profile = profileDataset(parsedDataset.rows, parsedDataset.columns);
+
+    await uploadToR2(storageKey, buffer, fileValue.type || "application/octet-stream");
+    uploadedStorageKey = storageKey;
 
     const dataset = await prisma.dataset.create({
       data: {
@@ -163,13 +162,21 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ dataset, profile }, { status: 201 });
+    uploadedStorageKey = null; // The database now owns this object reference.\n    return NextResponse.json({ dataset, profile }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    console.error("POST /api/datasets/upload failed:", error);
+    if (uploadedStorageKey) {
+      try {
+        const { deleteFromR2 } = await import("@/src/lib/storage/r2");
+        await deleteFromR2(uploadedStorageKey);
+      } catch (cleanupError) {
+        console.error("Failed to clean up orphaned dataset upload:", cleanupError);
+      }
+    }
 
+    console.error("POST /api/datasets/upload failed:", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to upload dataset." },
-      { status: 500 },
+      { error: "Failed to upload and process the dataset. Please check the file and try again." },
+      { status: 500, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 }
