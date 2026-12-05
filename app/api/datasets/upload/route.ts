@@ -162,7 +162,8 @@ export async function POST(request: Request) {
       },
     });
 
-    uploadedStorageKey = null; // The database now owns this object reference.\n    return NextResponse.json({ dataset, profile }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
+    uploadedStorageKey = null; // The database now owns this object reference.
+    return NextResponse.json({ dataset, profile }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (uploadedStorageKey) {
       try {
